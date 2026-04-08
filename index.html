@@ -1,0 +1,1089 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MRI NIfTI Viewer</title>
+  <script src="https://cdn.jsdelivr.net/npm/@niivue/niivue@0.45.4/dist/niivue.umd.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #0d1117;
+      color: #c9d1d9;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ── Header ──────────────────────────────────── */
+    header {
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+      height: 44px;
+    }
+    header h1 {
+      font-size: 15px;
+      font-weight: 700;
+      color: #58a6ff;
+      letter-spacing: 0.3px;
+    }
+    header .subtitle {
+      font-size: 11px;
+      color: #484f58;
+    }
+
+    /* ── Main layout ─────────────────────────────── */
+    #main {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* ── Viewer panels ───────────────────────────── */
+    .viewer-panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: #000;
+      position: relative;
+      border-right: 1px solid #21262d;
+      min-width: 0;
+    }
+
+    .viewer-header {
+      background: #161b22;
+      border-bottom: 1px solid #21262d;
+      padding: 5px 10px;
+      font-size: 11px;
+      color: #8b949e;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .viewer-header .vh-label {
+      font-weight: 600;
+      color: #58a6ff;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      font-size: 10px;
+    }
+    .viewer-header .vh-info {
+      font-size: 10px;
+      color: #484f58;
+    }
+
+    .canvas-wrap {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+
+    canvas#gl {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Placeholder overlay */
+    .placeholder {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      color: #21262d;
+      pointer-events: none;
+      transition: opacity 0.3s;
+    }
+    .placeholder .ph-icon { font-size: 56px; margin-bottom: 10px; }
+    .placeholder .ph-text { font-size: 13px; color: #30363d; }
+
+    /* Right panel (3D placeholder) */
+    #right-panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: #0a0e14;
+      min-width: 0;
+    }
+    .render-placeholder {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #21262d;
+      gap: 10px;
+    }
+    .render-placeholder .rph-icon { font-size: 48px; }
+    .render-placeholder .rph-text { font-size: 12px; }
+
+    /* Slice bar */
+    #slice-bar {
+      background: #161b22;
+      border-top: 1px solid #21262d;
+      padding: 5px 12px;
+      display: none;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    #slice-bar label { font-size: 11px; color: #8b949e; white-space: nowrap; }
+    #sliceSlider {
+      flex: 1;
+      accent-color: #58a6ff;
+      cursor: pointer;
+    }
+    #sliceNum {
+      font-size: 11px;
+      color: #58a6ff;
+      font-family: monospace;
+      min-width: 36px;
+      text-align: right;
+    }
+
+    /* ── Control sidebar ─────────────────────────── */
+    #ctrl {
+      width: 272px;
+      min-width: 272px;
+      background: #161b22;
+      border-left: 1px solid #30363d;
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      overflow-x: hidden;
+    }
+    #ctrl::-webkit-scrollbar { width: 4px; }
+    #ctrl::-webkit-scrollbar-track { background: transparent; }
+    #ctrl::-webkit-scrollbar-thumb { background: #30363d; border-radius: 2px; }
+
+    .sec {
+      border-bottom: 1px solid #21262d;
+      padding: 11px 12px;
+    }
+    .sec-title {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: #484f58;
+      margin-bottom: 9px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .sec-title .dot {
+      width: 5px; height: 5px;
+      border-radius: 50%;
+      background: #58a6ff;
+      flex-shrink: 0;
+    }
+
+    /* Drop zones */
+    .dz {
+      border: 2px dashed #21262d;
+      border-radius: 6px;
+      padding: 12px 8px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      user-select: none;
+    }
+    .dz:hover:not(.dz-disabled) {
+      border-color: #388bfd;
+      background: rgba(56, 139, 253, 0.05);
+    }
+    .dz.dz-over {
+      border-color: #3fb950;
+      background: rgba(63, 185, 80, 0.08);
+    }
+    .dz.dz-loaded {
+      border-color: #3fb950;
+      border-style: solid;
+      background: rgba(63, 185, 80, 0.04);
+    }
+    .dz.dz-disabled {
+      opacity: 0.38;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
+
+    .dz-icon { font-size: 20px; margin-bottom: 5px; }
+    .dz-hint {
+      font-size: 11px;
+      color: #484f58;
+      line-height: 1.4;
+    }
+    .dz.dz-loaded .dz-hint { color: #3fb950; }
+    .dz-fname {
+      font-size: 10px;
+      color: #58a6ff;
+      margin-top: 4px;
+      word-break: break-all;
+      display: none;
+    }
+    .dz.dz-loaded .dz-fname { display: block; }
+
+    /* Small buttons */
+    .btn-row {
+      display: flex;
+      gap: 5px;
+      margin-top: 7px;
+    }
+    .btn {
+      padding: 4px 10px;
+      border: 1px solid #30363d;
+      border-radius: 4px;
+      background: #21262d;
+      color: #c9d1d9;
+      font-size: 11px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      white-space: nowrap;
+    }
+    .btn:hover { background: #2d333b; border-color: #484f58; }
+    .btn.btn-danger { color: #f85149; border-color: #30363d; }
+    .btn.btn-danger:hover { background: rgba(248, 81, 73, 0.08); border-color: #f85149; }
+    .btn.btn-blue { color: #58a6ff; border-color: #1f6feb; background: rgba(31,111,235,0.1); }
+    .btn.btn-blue:hover { background: rgba(31,111,235,0.2); }
+
+    /* Range rows */
+    .rrow {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 7px;
+    }
+    .rrow:last-child { margin-bottom: 0; }
+    .rlabel {
+      font-size: 10px;
+      color: #8b949e;
+      min-width: 44px;
+      text-align: right;
+    }
+    .rrow input[type=range] {
+      flex: 1;
+      accent-color: #58a6ff;
+      cursor: pointer;
+      height: 3px;
+    }
+    .rval {
+      font-size: 10px;
+      color: #58a6ff;
+      font-family: monospace;
+      min-width: 50px;
+      text-align: right;
+    }
+
+    /* Toggle group */
+    .tgroup {
+      display: flex;
+      border: 1px solid #21262d;
+      border-radius: 5px;
+      overflow: hidden;
+      margin-bottom: 10px;
+    }
+    .tbtn {
+      flex: 1;
+      padding: 5px 4px;
+      background: transparent;
+      border: none;
+      color: #484f58;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+      letter-spacing: 0.3px;
+      border-right: 1px solid #21262d;
+    }
+    .tbtn:last-child { border-right: none; }
+    .tbtn:hover:not(.tactive) { background: #21262d; color: #8b949e; }
+    .tbtn.tactive {
+      background: #1f6feb;
+      color: #fff;
+    }
+
+    /* Info box */
+    .info-box {
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 5px;
+      padding: 8px 10px;
+      font-size: 10px;
+      font-family: monospace;
+      color: #8b949e;
+      line-height: 1.8;
+    }
+    .irow {
+      display: flex;
+      justify-content: space-between;
+    }
+    .ival { color: #58a6ff; }
+
+    .hidden { display: none !important; }
+
+    /* Crosshair coords overlay */
+    #coords-overlay {
+      position: absolute;
+      top: 6px;
+      left: 8px;
+      font-size: 10px;
+      font-family: monospace;
+      color: rgba(88,166,255,0.7);
+      background: rgba(0,0,0,0.5);
+      padding: 3px 7px;
+      border-radius: 3px;
+      pointer-events: none;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>&#x1F9E0; MRI NIfTI Viewer</h1>
+  <span class="subtitle">NiiVue based · Axial Visualization · GitHub Pages</span>
+</header>
+
+<div id="main">
+
+  <!-- ── Left: 2D Axial Viewer ── -->
+  <div class="viewer-panel" id="left-panel">
+    <div class="viewer-header">
+      <span class="vh-label">2D Axial View</span>
+      <span class="vh-info" id="vh-info-left">파일을 불러오세요</span>
+    </div>
+    <div class="canvas-wrap">
+      <canvas id="gl"></canvas>
+      <div class="placeholder" id="placeholder-2d">
+        <div class="ph-icon">&#x1FAC1;</div>
+        <div class="ph-text">Image NIfTI 파일을 오른쪽에서<br>Drag &amp; Drop 하세요</div>
+      </div>
+      <div id="coords-overlay">x:— y:— z:—</div>
+    </div>
+    <div id="slice-bar">
+      <label>Axial Slice</label>
+      <input type="range" id="sliceSlider" min="0" max="100" value="50">
+      <span id="sliceNum">—</span>
+    </div>
+  </div>
+
+  <!-- ── Right: 3D Placeholder ── -->
+  <div id="right-panel">
+    <div class="viewer-header">
+      <span class="vh-label">3D Rendering</span>
+      <span class="vh-info">Rendering 버튼으로 활성화</span>
+    </div>
+    <div class="render-placeholder">
+      <div class="rph-icon">&#x1F5D8;</div>
+      <div class="rph-text">3D Rendering 준비 중</div>
+    </div>
+  </div>
+
+  <!-- ── Control Sidebar ── -->
+  <div id="ctrl">
+
+    <!-- File 1: Image -->
+    <div class="sec">
+      <div class="sec-title"><div class="dot"></div>Image File (NIfTI)</div>
+      <div class="dz" id="dz1">
+        <input type="file" id="f1input" accept=".nii,.gz" style="display:none">
+        <div class="dz-icon">&#x1F4C2;</div>
+        <div class="dz-hint">Drag &amp; Drop 또는 클릭<br><span style="font-size:9px;color:#30363d">.nii · .nii.gz</span></div>
+        <div class="dz-fname" id="f1name"></div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-danger hidden" id="clearImg">&#x2715; 제거</button>
+      </div>
+    </div>
+
+    <!-- File 2: Segmentation -->
+    <div class="sec">
+      <div class="sec-title"><div class="dot" style="background:#3fb950"></div>Segmentation File (NIfTI)</div>
+      <div class="dz dz-disabled" id="dz2">
+        <input type="file" id="f2input" accept=".nii,.gz" style="display:none">
+        <div class="dz-icon">&#x1F3A8;</div>
+        <div class="dz-hint">Image 파일 로드 후 활성화<br><span style="font-size:9px;color:#30363d">.nii · .nii.gz</span></div>
+        <div class="dz-fname" id="f2name"></div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-danger hidden" id="clearSeg">&#x2715; 제거</button>
+      </div>
+    </div>
+
+    <!-- Dynamic Range -->
+    <div class="sec hidden" id="sec-dynrange">
+      <div class="sec-title"><div class="dot" style="background:#d29922"></div>Dynamic Range</div>
+      <div class="rrow">
+        <span class="rlabel">Min</span>
+        <input type="range" id="calMin" min="0" max="1000" value="0" step="1">
+        <span class="rval" id="calMinVal">—</span>
+      </div>
+      <div class="rrow">
+        <span class="rlabel">Max</span>
+        <input type="range" id="calMax" min="0" max="1000" value="1000" step="1">
+        <span class="rval" id="calMaxVal">—</span>
+      </div>
+      <div class="btn-row">
+        <button class="btn" id="btnReset">&#x21BA; Reset</button>
+        <button class="btn btn-blue" id="btnAuto">&#x2728; Auto</button>
+      </div>
+    </div>
+
+    <!-- Thresholding -->
+    <div class="sec hidden" id="sec-thresh">
+      <div class="sec-title"><div class="dot" style="background:#bc8cff"></div>Thresholding</div>
+      <div class="tgroup">
+        <button class="tbtn tactive" data-tm="none"  onclick="setThreshMode('none')">None</button>
+        <button class="tbtn"         data-tm="lower" onclick="setThreshMode('lower')">Lower</button>
+        <button class="tbtn"         data-tm="upper" onclick="setThreshMode('upper')">Upper</button>
+        <button class="tbtn"         data-tm="range" onclick="setThreshMode('range')">Range</button>
+      </div>
+
+      <div id="tp-lower" class="hidden">
+        <div class="rrow">
+          <span class="rlabel">Min</span>
+          <input type="range" id="tLow" min="0" max="1000" value="0" step="1">
+          <span class="rval" id="tLowVal">—</span>
+        </div>
+        <div style="font-size:9px;color:#484f58;margin-top:-4px;margin-bottom:4px;">
+          &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;이 값 미만의 voxel을 숨김
+        </div>
+      </div>
+
+      <div id="tp-upper" class="hidden">
+        <div class="rrow">
+          <span class="rlabel">Max</span>
+          <input type="range" id="tHigh" min="0" max="1000" value="1000" step="1">
+          <span class="rval" id="tHighVal">—</span>
+        </div>
+        <div style="font-size:9px;color:#484f58;margin-top:-4px;margin-bottom:4px;">
+          &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;이 값 초과의 voxel을 숨김
+        </div>
+      </div>
+
+      <div id="tp-range" class="hidden">
+        <div class="rrow">
+          <span class="rlabel">Min</span>
+          <input type="range" id="rMin" min="0" max="1000" value="0" step="1">
+          <span class="rval" id="rMinVal">—</span>
+        </div>
+        <div class="rrow">
+          <span class="rlabel">Max</span>
+          <input type="range" id="rMax" min="0" max="1000" value="1000" step="1">
+          <span class="rval" id="rMaxVal">—</span>
+        </div>
+        <div style="font-size:9px;color:#484f58;margin-top:-4px;margin-bottom:4px;">
+          &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;범위 밖의 voxel을 숨김
+        </div>
+      </div>
+    </div>
+
+    <!-- Segmentation Options -->
+    <div class="sec hidden" id="sec-seg">
+      <div class="sec-title"><div class="dot" style="background:#3fb950"></div>Segmentation 표시</div>
+      <div class="tgroup">
+        <button class="tbtn tactive" data-sm="single" onclick="setSegMode('single')">단일 색상</button>
+        <button class="tbtn"         data-sm="multi"  onclick="setSegMode('multi')">다중 색상</button>
+      </div>
+      <div class="rrow">
+        <span class="rlabel">불투명도</span>
+        <input type="range" id="segOpacity" min="0" max="100" value="50" step="1">
+        <span class="rval" id="segOpacityVal">50%</span>
+      </div>
+    </div>
+
+    <!-- Colormap -->
+    <div class="sec hidden" id="sec-cmap">
+      <div class="sec-title"><div class="dot" style="background:#d29922"></div>Image 색상</div>
+      <select id="cmapSelect" style="
+        width:100%; background:#0d1117; border:1px solid #30363d;
+        border-radius:4px; color:#c9d1d9; padding:4px 6px;
+        font-size:11px; cursor:pointer;">
+        <option value="gray">Gray</option>
+        <option value="hot">Hot</option>
+        <option value="cool">Cool</option>
+        <option value="viridis">Viridis</option>
+        <option value="plasma">Plasma</option>
+        <option value="inferno">Inferno</option>
+        <option value="magma">Magma</option>
+        <option value="warm">Warm</option>
+        <option value="HSV">HSV</option>
+        <option value="jet">Jet</option>
+      </select>
+    </div>
+
+    <!-- Volume Info -->
+    <div class="sec hidden" id="sec-info">
+      <div class="sec-title"><div class="dot" style="background:#484f58"></div>Volume 정보</div>
+      <div class="info-box" id="vol-info">—</div>
+    </div>
+
+  </div><!-- /ctrl -->
+
+</div><!-- /main -->
+
+<script>
+// ════════════════════════════════════════════════════════════
+// State
+// ════════════════════════════════════════════════════════════
+let nv;
+let imgLoaded = false;
+let segLoaded = false;
+let imgUrl    = null;
+let segUrl    = null;
+let imgStats  = { trueMin: 0, trueMax: 1000, curMin: 0, curMax: 1000 };
+let threshMode = 'none';
+let segMode    = 'single';
+
+// Active threshold values (relative to trueMin/Max)
+let threshState = { low: 0, high: 1000, rMin: 0, rMax: 1000 };
+
+// Custom colormaps for segmentation
+const CMAPS = {
+  single: {   // transparent → cyan/teal
+    R: [0,   0],
+    G: [0, 210],
+    B: [0, 230],
+    A: [0, 200],
+    I: [0, 255]
+  },
+  upper_thresh: {  // gray with transparent top
+    R: [0,   0, 255, 255],
+    G: [0,   0, 255, 255],
+    B: [0,   0, 255, 255],
+    A: [0, 255, 255,   0],
+    I: [0,   1, 253, 255]
+  },
+  lower_thresh: {  // transparent bottom, then gray
+    R: [0,   0,   0, 255],
+    G: [0,   0,   0, 255],
+    B: [0,   0,   0, 255],
+    A: [0,   0, 255, 255],
+    I: [0,   1,   2, 255]
+  },
+  range_thresh: {  // transparent both ends
+    R: [0,   0,   0, 255, 255, 255],
+    G: [0,   0,   0, 255, 255, 255],
+    B: [0,   0,   0, 255, 255, 255],
+    A: [0,   0, 255, 255,   0,   0],
+    I: [0,   1,   2, 253, 254, 255]
+  }
+};
+
+// ════════════════════════════════════════════════════════════
+// NiiVue init
+// ════════════════════════════════════════════════════════════
+async function initNV() {
+  nv = new niivue.Niivue({
+    logging: false,
+    backColor: [0.04, 0.05, 0.08, 1],
+    crosshairColor: [0.2, 0.8, 0.2, 0.7],
+    crosshairWidth: 0.8,
+    show3Dcrosshair: false,
+    dragAndDropEnabled: false,
+    isHighResolutionCapable: true,
+  });
+  await nv.attachToCanvas(document.getElementById('gl'));
+  nv.setSliceType(0); // axial
+
+  // Register custom colormaps
+  nv.addColormap('seg_single',     CMAPS.single);
+  nv.addColormap('upper_thresh',   CMAPS.upper_thresh);
+  nv.addColormap('lower_thresh',   CMAPS.lower_thresh);
+  nv.addColormap('range_thresh',   CMAPS.range_thresh);
+}
+
+// ════════════════════════════════════════════════════════════
+// Volume loading helpers
+// ════════════════════════════════════════════════════════════
+function buildImgVol(min, max) {
+  const cmapName = getCmapForMode();
+  return {
+    url:      imgUrl,
+    name:     'image',
+    colormap: cmapName,
+    opacity:  1,
+    cal_min:  min,
+    cal_max:  max,
+  };
+}
+
+function buildSegVol() {
+  const opacity = parseInt(document.getElementById('segOpacity').value) / 100;
+  return {
+    url:      segUrl,
+    name:     'segmentation',
+    colormap: segMode === 'multi' ? 'random' : 'seg_single',
+    opacity:  opacity,
+    cal_min:  0.5,
+    cal_max:  200,
+  };
+}
+
+function getCmapForMode() {
+  switch (threshMode) {
+    case 'lower': return 'lower_thresh';
+    case 'upper': return 'upper_thresh';
+    case 'range': return 'range_thresh';
+    default:      return document.getElementById('cmapSelect').value;
+  }
+}
+
+async function reloadVolumes() {
+  if (!imgLoaded) return;
+  const [cMin, cMax] = getEffectiveRange();
+  const vols = [buildImgVol(cMin, cMax)];
+  if (segLoaded) vols.push(buildSegVol());
+  await nv.loadVolumes(vols);
+  afterLoad();
+}
+
+function afterLoad() {
+  if (!nv.volumes[0]) return;
+  updateSliceBar();
+  updateVolInfo();
+  document.getElementById('coords-overlay').style.display = 'block';
+}
+
+function getEffectiveRange() {
+  switch (threshMode) {
+    case 'lower': return [threshState.low,  imgStats.trueMax];
+    case 'upper': return [imgStats.trueMin, threshState.high];
+    case 'range': return [threshState.rMin, threshState.rMax];
+    default:      return [imgStats.curMin,  imgStats.curMax];
+  }
+}
+
+// ════════════════════════════════════════════════════════════
+// Load image file
+// ════════════════════════════════════════════════════════════
+async function loadImage(file) {
+  if (imgUrl) URL.revokeObjectURL(imgUrl);
+  imgUrl = URL.createObjectURL(file);
+
+  document.getElementById('placeholder-2d').style.display = 'none';
+
+  await nv.loadVolumes([buildImgVol(NaN, NaN)]);
+
+  imgLoaded = true;
+  const vol = nv.volumes[0];
+  imgStats.trueMin = vol.cal_min;
+  imgStats.trueMax = vol.cal_max;
+  imgStats.curMin  = vol.cal_min;
+  imgStats.curMax  = vol.cal_max;
+
+  threshState = {
+    low:  imgStats.trueMin,
+    high: imgStats.trueMax,
+    rMin: imgStats.trueMin,
+    rMax: imgStats.trueMax,
+  };
+
+  initControls();
+  showSections();
+  afterLoad();
+  document.getElementById('vh-info-left').textContent = file.name;
+}
+
+// ════════════════════════════════════════════════════════════
+// Load segmentation file
+// ════════════════════════════════════════════════════════════
+async function loadSeg(file) {
+  if (segUrl) URL.revokeObjectURL(segUrl);
+  segUrl = URL.createObjectURL(file);
+  segLoaded = true;
+
+  const [cMin, cMax] = getEffectiveRange();
+  await nv.loadVolumes([buildImgVol(cMin, cMax), buildSegVol()]);
+
+  afterLoad();
+  document.getElementById('sec-seg').classList.remove('hidden');
+  document.getElementById('clearSeg').classList.remove('hidden');
+  updateVolInfo();
+}
+
+// ════════════════════════════════════════════════════════════
+// Controls initialization
+// ════════════════════════════════════════════════════════════
+function initControls() {
+  const mn = imgStats.trueMin;
+  const mx = imgStats.trueMax;
+  const range = mx - mn;
+  const step = range > 2000 ? Math.ceil(range / 2000) : (range > 200 ? 1 : 0.1);
+
+  const sliderIds = ['calMin','calMax','tLow','tHigh','rMin','rMax'];
+  sliderIds.forEach(id => {
+    const el = document.getElementById(id);
+    el.min  = mn;
+    el.max  = mx;
+    el.step = step;
+  });
+
+  document.getElementById('calMin').value = mn;
+  document.getElementById('calMax').value = mx;
+  document.getElementById('tLow').value   = mn;
+  document.getElementById('tHigh').value  = mx;
+  document.getElementById('rMin').value   = mn;
+  document.getElementById('rMax').value   = mx;
+
+  refreshAllDisplays();
+}
+
+function showSections() {
+  ['sec-dynrange','sec-thresh','sec-cmap','sec-info'].forEach(id => {
+    document.getElementById(id).classList.remove('hidden');
+  });
+  document.getElementById('clearImg').classList.remove('hidden');
+  // Enable seg drop
+  document.getElementById('dz2').classList.remove('dz-disabled');
+  document.getElementById('dz2').querySelector('.dz-hint').textContent = 'Drag & Drop 또는 클릭';
+  document.getElementById('slice-bar').style.display = 'flex';
+}
+
+// ════════════════════════════════════════════════════════════
+// Format helpers
+// ════════════════════════════════════════════════════════════
+function fmt(v) {
+  if (v === undefined || v === null || isNaN(v)) return '—';
+  return (Math.abs(v) >= 1000 || Math.abs(v) < 0.01 && v !== 0)
+    ? v.toExponential(2)
+    : parseFloat(v.toFixed(2)).toString();
+}
+
+function refreshAllDisplays() {
+  const pairs = [
+    ['calMin','calMinVal'], ['calMax','calMaxVal'],
+    ['tLow','tLowVal'], ['tHigh','tHighVal'],
+    ['rMin','rMinVal'], ['rMax','rMaxVal'],
+  ];
+  pairs.forEach(([sid, vid]) => {
+    document.getElementById(vid).textContent = fmt(+document.getElementById(sid).value);
+  });
+}
+
+// ════════════════════════════════════════════════════════════
+// Dynamic range
+// ════════════════════════════════════════════════════════════
+document.getElementById('calMin').addEventListener('input', function() {
+  imgStats.curMin = +this.value;
+  document.getElementById('calMinVal').textContent = fmt(imgStats.curMin);
+  if (threshMode === 'none') applyDynRange();
+});
+document.getElementById('calMax').addEventListener('input', function() {
+  imgStats.curMax = +this.value;
+  document.getElementById('calMaxVal').textContent = fmt(imgStats.curMax);
+  if (threshMode === 'none') applyDynRange();
+});
+
+function applyDynRange() {
+  if (!nv.volumes[0]) return;
+  nv.volumes[0].cal_min = imgStats.curMin;
+  nv.volumes[0].cal_max = imgStats.curMax;
+  nv.updateGLVolume();
+}
+
+document.getElementById('btnReset').addEventListener('click', () => {
+  imgStats.curMin = imgStats.trueMin;
+  imgStats.curMax = imgStats.trueMax;
+  document.getElementById('calMin').value = imgStats.trueMin;
+  document.getElementById('calMax').value = imgStats.trueMax;
+  document.getElementById('calMinVal').textContent = fmt(imgStats.trueMin);
+  document.getElementById('calMaxVal').textContent = fmt(imgStats.trueMax);
+  if (threshMode === 'none') applyDynRange();
+});
+
+document.getElementById('btnAuto').addEventListener('click', () => {
+  if (!nv.volumes[0]) return;
+  // Reset to NaN to let NiiVue auto-calculate
+  nv.volumes[0].cal_min = NaN;
+  nv.volumes[0].cal_max = NaN;
+  nv.updateGLVolume();
+  setTimeout(() => {
+    const vol = nv.volumes[0];
+    imgStats.curMin = vol.cal_min;
+    imgStats.curMax = vol.cal_max;
+    document.getElementById('calMin').value = vol.cal_min;
+    document.getElementById('calMax').value = vol.cal_max;
+    refreshAllDisplays();
+  }, 120);
+});
+
+// ════════════════════════════════════════════════════════════
+// Thresholding
+// ════════════════════════════════════════════════════════════
+function setThreshMode(mode) {
+  threshMode = mode;
+  document.querySelectorAll('.tbtn[data-tm]').forEach(b => {
+    b.classList.toggle('tactive', b.dataset.tm === mode);
+  });
+  document.getElementById('tp-lower').classList.toggle('hidden', mode !== 'lower');
+  document.getElementById('tp-upper').classList.toggle('hidden', mode !== 'upper');
+  document.getElementById('tp-range').classList.toggle('hidden', mode !== 'range');
+
+  applyThresh();
+}
+
+async function applyThresh() {
+  if (!imgLoaded) return;
+  const [cMin, cMax] = getEffectiveRange();
+  const cmapName = getCmapForMode();
+
+  if (nv.volumes[0]) {
+    nv.volumes[0].cal_min = cMin;
+    nv.volumes[0].cal_max = cMax;
+    nv.setColormap(nv.volumes[0].id, cmapName);
+    nv.updateGLVolume();
+  }
+}
+
+document.getElementById('tLow').addEventListener('input', function() {
+  threshState.low = +this.value;
+  document.getElementById('tLowVal').textContent = fmt(threshState.low);
+  if (threshMode === 'lower') applyThresh();
+});
+document.getElementById('tHigh').addEventListener('input', function() {
+  threshState.high = +this.value;
+  document.getElementById('tHighVal').textContent = fmt(threshState.high);
+  if (threshMode === 'upper') applyThresh();
+});
+document.getElementById('rMin').addEventListener('input', function() {
+  threshState.rMin = +this.value;
+  document.getElementById('rMinVal').textContent = fmt(threshState.rMin);
+  if (threshMode === 'range') applyThresh();
+});
+document.getElementById('rMax').addEventListener('input', function() {
+  threshState.rMax = +this.value;
+  document.getElementById('rMaxVal').textContent = fmt(threshState.rMax);
+  if (threshMode === 'range') applyThresh();
+});
+
+// ════════════════════════════════════════════════════════════
+// Segmentation display
+// ════════════════════════════════════════════════════════════
+function setSegMode(mode) {
+  segMode = mode;
+  document.querySelectorAll('.tbtn[data-sm]').forEach(b => {
+    b.classList.toggle('tactive', b.dataset.sm === mode);
+  });
+  if (segLoaded && nv.volumes[1]) {
+    nv.setColormap(nv.volumes[1].id, mode === 'multi' ? 'random' : 'seg_single');
+    nv.updateGLVolume();
+  }
+}
+
+document.getElementById('segOpacity').addEventListener('input', function() {
+  const val = +this.value / 100;
+  document.getElementById('segOpacityVal').textContent = this.value + '%';
+  if (segLoaded && nv.volumes.length > 1) {
+    nv.setOpacity(1, val);
+  }
+});
+
+// ════════════════════════════════════════════════════════════
+// Colormap select (image)
+// ════════════════════════════════════════════════════════════
+document.getElementById('cmapSelect').addEventListener('change', function() {
+  if (threshMode === 'none' && nv.volumes[0]) {
+    nv.setColormap(nv.volumes[0].id, this.value);
+    nv.updateGLVolume();
+  }
+});
+
+// ════════════════════════════════════════════════════════════
+// Slice navigation
+// ════════════════════════════════════════════════════════════
+function updateSliceBar() {
+  if (!nv.volumes[0]) return;
+  const dims = nv.volumes[0].dimsRAS;
+  if (!dims) return;
+
+  const nSlices = dims[3]; // axial
+  const slider  = document.getElementById('sliceSlider');
+  slider.max    = nSlices - 1;
+  const mid     = Math.floor(nSlices / 2);
+  slider.value  = mid;
+  document.getElementById('sliceNum').textContent = mid + ' / ' + (nSlices - 1);
+
+  setSlicePos(mid, nSlices);
+}
+
+function setSlicePos(idx, nSlices) {
+  if (!nv.volumes[0]) return;
+  const n = nSlices || parseInt(document.getElementById('sliceSlider').max) + 1;
+  const z = idx / (n - 1);
+  nv.scene.crosshairPos = [
+    nv.scene.crosshairPos[0],
+    nv.scene.crosshairPos[1],
+    z
+  ];
+  nv.drawScene();
+}
+
+document.getElementById('sliceSlider').addEventListener('input', function() {
+  const n = parseInt(this.max) + 1;
+  document.getElementById('sliceNum').textContent = this.value + ' / ' + this.max;
+  setSlicePos(+this.value, n);
+});
+
+// ════════════════════════════════════════════════════════════
+// Volume info display
+// ════════════════════════════════════════════════════════════
+function updateVolInfo() {
+  if (!nv.volumes[0]) return;
+  const vol  = nv.volumes[0];
+  const dims = vol.dimsRAS;
+  let html   = '';
+
+  if (dims) {
+    html += `<div class="irow"><span>Dimensions</span><span class="ival">${dims[1]} × ${dims[2]} × ${dims[3]}</span></div>`;
+  }
+  html += `<div class="irow"><span>True Min</span><span class="ival">${fmt(imgStats.trueMin)}</span></div>`;
+  html += `<div class="irow"><span>True Max</span><span class="ival">${fmt(imgStats.trueMax)}</span></div>`;
+
+  if (nv.volumes[1]) {
+    html += `<div class="irow" style="margin-top:4px;"><span>Seg</span><span class="ival">Loaded ✓</span></div>`;
+  }
+  document.getElementById('vol-info').innerHTML = html;
+}
+
+// ════════════════════════════════════════════════════════════
+// Clear / Remove
+// ════════════════════════════════════════════════════════════
+document.getElementById('clearImg').addEventListener('click', async () => {
+  imgLoaded = false;
+  segLoaded = false;
+  if (imgUrl) { URL.revokeObjectURL(imgUrl); imgUrl = null; }
+  if (segUrl) { URL.revokeObjectURL(segUrl); segUrl = null; }
+
+  await nv.loadVolumes([]);
+
+  // Reset drop zones
+  resetDZ('dz1', 'f1name', '&#x1F4C2;', 'Drag &amp; Drop 또는 클릭<br><span style="font-size:9px;color:#30363d">.nii · .nii.gz</span>');
+  resetDZ('dz2', 'f2name', '&#x1F3A8;', 'Image 파일 로드 후 활성화<br><span style="font-size:9px;color:#30363d">.nii · .nii.gz</span>');
+  document.getElementById('dz2').classList.add('dz-disabled');
+
+  document.getElementById('clearImg').classList.add('hidden');
+  document.getElementById('clearSeg').classList.add('hidden');
+
+  ['sec-dynrange','sec-thresh','sec-cmap','sec-seg','sec-info'].forEach(id => {
+    document.getElementById(id).classList.add('hidden');
+  });
+
+  document.getElementById('slice-bar').style.display = 'none';
+  document.getElementById('placeholder-2d').style.display = 'block';
+  document.getElementById('vh-info-left').textContent = '파일을 불러오세요';
+  document.getElementById('coords-overlay').style.display = 'none';
+  threshMode = 'none';
+  segMode    = 'single';
+});
+
+document.getElementById('clearSeg').addEventListener('click', async () => {
+  segLoaded = false;
+  if (segUrl) { URL.revokeObjectURL(segUrl); segUrl = null; }
+
+  resetDZ('dz2', 'f2name', '&#x1F3A8;', 'Drag &amp; Drop 또는 클릭<br><span style="font-size:9px;color:#30363d">.nii · .nii.gz</span>');
+  document.getElementById('clearSeg').classList.add('hidden');
+  document.getElementById('sec-seg').classList.add('hidden');
+
+  // Reload just image
+  const [cMin, cMax] = getEffectiveRange();
+  await nv.loadVolumes([buildImgVol(cMin, cMax)]);
+  updateVolInfo();
+});
+
+function resetDZ(dzId, fnameId, icon, hint) {
+  const dz  = document.getElementById(dzId);
+  const fn  = document.getElementById(fnameId);
+  dz.classList.remove('dz-loaded');
+  dz.querySelector('.dz-icon').innerHTML = icon;
+  dz.querySelector('.dz-hint').innerHTML = hint;
+  fn.textContent = '';
+}
+
+// ════════════════════════════════════════════════════════════
+// Drag & Drop setup
+// ════════════════════════════════════════════════════════════
+function isNifti(file) {
+  return file.name.endsWith('.nii') || file.name.endsWith('.nii.gz') || file.name.endsWith('.gz');
+}
+
+function setupDZ(dzId, inputId, onFileCb) {
+  const dz    = document.getElementById(dzId);
+  const input = document.getElementById(inputId);
+
+  dz.addEventListener('click', () => {
+    if (!dz.classList.contains('dz-disabled')) input.click();
+  });
+  input.addEventListener('change', e => {
+    const f = e.target.files[0];
+    if (f) onFileCb(f);
+    input.value = '';
+  });
+
+  ['dragenter','dragover'].forEach(ev => {
+    dz.addEventListener(ev, e => {
+      e.preventDefault();
+      if (!dz.classList.contains('dz-disabled')) dz.classList.add('dz-over');
+    });
+  });
+  dz.addEventListener('dragleave', e => {
+    if (!dz.contains(e.relatedTarget)) dz.classList.remove('dz-over');
+  });
+  dz.addEventListener('drop', e => {
+    e.preventDefault();
+    dz.classList.remove('dz-over');
+    if (dz.classList.contains('dz-disabled')) return;
+    const f = e.dataTransfer.files[0];
+    if (f && isNifti(f)) onFileCb(f);
+  });
+}
+
+function markDZLoaded(dzId, fnameId, fname) {
+  const dz = document.getElementById(dzId);
+  dz.classList.add('dz-loaded');
+  dz.querySelector('.dz-hint').innerHTML = (dzId === 'dz1' ? '&#x2713; Image Loaded' : '&#x2713; Seg Loaded');
+  document.getElementById(fnameId).textContent = fname;
+}
+
+// ════════════════════════════════════════════════════════════
+// Canvas + viewport resizing
+// ════════════════════════════════════════════════════════════
+function handleResize() {
+  const wrap   = document.querySelector('#left-panel .canvas-wrap');
+  const canvas = document.getElementById('gl');
+  canvas.width  = wrap.clientWidth;
+  canvas.height = wrap.clientHeight;
+  if (nv) nv.resizeListener();
+}
+window.addEventListener('resize', handleResize);
+
+// ════════════════════════════════════════════════════════════
+// Boot
+// ════════════════════════════════════════════════════════════
+window.addEventListener('DOMContentLoaded', async () => {
+  await initNV();
+  handleResize();
+
+  setupDZ('dz1', 'f1input', async (file) => {
+    markDZLoaded('dz1', 'f1name', file.name);
+    await loadImage(file);
+  });
+
+  setupDZ('dz2', 'f2input', async (file) => {
+    markDZLoaded('dz2', 'f2name', file.name);
+    await loadSeg(file);
+  });
+});
+</script>
+</body>
+</html>
